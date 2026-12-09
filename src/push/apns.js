@@ -40,6 +40,8 @@ export async function sendApns(env, subscription, payload) {
                 deviceToken: token,
                 title: payload.title, body: payload.body,
                 charId: payload.charId, userId: payload.userId, kind: payload.kind,
+                // 群聊后台主动发言：点通知进群（旧中转不认得此字段 → 忽略，只是点了不进群）
+                ...(payload.groupId ? { groupId: payload.groupId } : {}),
                 // 🖼️ iOS 通知扩展：头像 URL + 发信人 + 会话 id + mutable-content 标志（透传给中转 → APNs body）
                 avatarUrl: payload.avatarUrl || null,
                 senderName: payload.senderName || payload.title,

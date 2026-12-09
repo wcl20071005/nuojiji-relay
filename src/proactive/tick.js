@@ -16,6 +16,7 @@ import { createKvStore } from '../store/kvStore.js';
 import { readTickMinutes, DEFAULT_TICK_MINUTES } from './tickConfig.js';
 import { weatherOccasion } from './weatherWatch.js';
 import { renderRandomSlots } from '../util/randomSlots.js';
+import { extractGroupBubbles } from './groupOutput.js';
 
 // 把滑窗消息渲染成转录文本（喂进 promptTemplate 的 {{RECENT_MESSAGES}}）
 // 🧭 誰 / 何時：用真名（角色標 (you)）+ 時間章（關閉時間感知不帶；自定義時間帶劇情時間）。
@@ -27,7 +28,8 @@ export function renderTranscript(recentMessages, timeSpec = null) {
     const charName = timeSpec?.charName ? `${timeSpec.charName}(you)` : 'Char';
     return recentMessages.map((m) => {
         const isUser = m.sender === 'me' || m.role === 'user';
-        const who = isUser ? userName : charName;
+        // 群聊：每条带发言人名字（App 注册群聊时附上 senderName），不然分不清是哪位成员说的
+        const who = isUser ? userName : (m.senderName || charName);
         let text = m.text || m.content || m.voiceText || '';
         if (m.type === 'state') text = `〈narration — a description, not a spoken line〉${text}`;
         const stamp = messageStamp(m, timeSpec);
@@ -335,6 +337,7 @@ export async function runProactiveTick(env) {
             const item = {
                 id: `relay_${requestId}`, requestId,
                 charId: rec.charId, userId: rec.userId,
+                ...(rec.kind === 'group' ? { groupId: rec.charId, isGroup: true } : {}),
                 roundId: requestId, content, reasoning: reasoning || null, error, createdAt: nowMs(),
                 proactive: true,
                 // 生成时滑窗里最新一条消息的时间：手机排水时若本地已有比这更新的对话
@@ -349,8 +352,10 @@ export async function runProactiveTick(env) {
             //    先发再入 outbox 并标 mirroredTo：手机排水看到「用户在微信已经收到了」就照写不丢
             //   （否则手机判定上下文过时丢弃 → 微信有、糯叽机没有）。
             //    动态载入：聊天桥接核心会用到本文件的 renderTranscript，静态 import 会形成循环依赖
+            const isGroup = rec.kind === 'group';
             let mirroredTo = [];
-            if (!skippedCommit) {
+            // 群聊不转发到微信 / iMessage（桥接是一对一的）
+            if (!skippedCommit && !isGroup) {
                 try {
                     const { mirrorProactiveToWechat } = await import('../wechat/routes.js');
                     mirroredTo = (await mirrorProactiveToWechat(env, { inboxId: rec.inboxId, userId: rec.userId, charId: rec.charId, content })) || [];
@@ -369,7 +374,10 @@ export async function runProactiveTick(env) {
             //    手机端排水后会异步 sync 覆盖这份（带完整字段），这里只是保证「自己发的」立刻进上下文。
             //    用 extractPushBodies 拆成每个气泡一条（与推送/手机端入库口径一致，过滤隐藏类型）。
             let nextWindow = Array.isArray(rec.recentMessages) ? rec.recentMessages : [];
-            if (content) {
+            if (content && isGroup) {
+                const groupBubbles = extractGroupBubbles(content).map(b => ({ sender: 'them', senderName: b.name, text: b.text }));
+                if (groupBubbles.length) nextWindow = [...nextWindow, ...groupBubbles].slice(-PROACTIVE_WINDOW_CAP);
+            } else if (content) {
                 const selfBubbles = extractPushBodies(content)
                     .filter(b => b && b !== '有新消息' && b !== '有新消息，点开查看')
                     .map(text => ({ sender: 'char', text }));
@@ -409,9 +417,12 @@ export async function runProactiveTick(env) {
                     // 🔒 通知隐私模式：正文换「你有一条新消息」，标题(角色名)/头像保留。仍逐气泡发以保持节奏一致。
                     // H5：封顶推送条数。气泡数 × 订阅数 = 子请求数，超 Workers 上限(50/1000)后 fetch 抛错
                     //   被吞 → 静默丢推送。封顶最多 8 条气泡（消息正文不受影响，已全在 outbox），防超限。
+                    // 群聊：逐位成员「名字: 内容」；一句能推的都没有（全是旁白 / 表情回应）就不推
+                    const groupBodies = isGroup ? extractGroupBubbles(content).map(b => `${b.name}: ${b.text}`) : null;
+                    const baseBodies = isGroup ? groupBodies : extractPushBodies(content);
                     const rawBodies = rec.notifPrivacy
-                        ? extractPushBodies(content).map(() => '你有一条新消息')
-                        : extractPushBodies(content);
+                        ? baseBodies.map(() => '你有一条新消息')
+                        : baseBodies;
                     const bodies = rawBodies.slice(0, 8);
                     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
                     let i = 0;
@@ -422,7 +433,9 @@ export async function runProactiveTick(env) {
                             await sleep(delay);
                         }
                         const payload = {
-                            title, body, charId: rec.charId, userId: rec.userId, kind: 'relay-outbox',
+                            title, body, userId: rec.userId, kind: 'relay-outbox',
+                            // 群聊带 groupId（点通知进群聊）；不带 charId，免得手机端当成私聊去开
+                            ...(isGroup ? { groupId: rec.charId } : { charId: rec.charId }),
                             // 🖼️ iOS 通知扩展用：头像 URL + 发信人名 + 会话 id → Communication Notification 左侧头像
                             avatarUrl: rec.avatarUrl || null,
                             senderName: title,

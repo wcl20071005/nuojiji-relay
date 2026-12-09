@@ -28,9 +28,9 @@ import { normalizeSendCap, normalizeSendTimes } from './proactive/sendCap.js';
 import { mergeIncomingWindow } from './proactive/windowMerge.js';
 import { normalizeRandomSlots } from './util/randomSlots.js';
 
-const VERSION = '1.3.1';
+const VERSION = '1.4.0';
 // 這版中繼認得的功能模組（App「雲端功能」頁據此提示哪些要更新中繼）
-const MODULES = ['proactive', 'commitments', 'occasions', 'weather', 'moments', 'jobs', 'bridgeSchedule', 'qq', 'notices', 'jobNotify', 'bgGenerate'];
+const MODULES = ['proactive', 'commitments', 'occasions', 'weather', 'moments', 'jobs', 'bridgeSchedule', 'qq', 'notices', 'jobNotify', 'bgGenerate', 'groupProactive'];
 
 // /proactive/register 输入上限：只防 KV 单值 25MiB 写失败，不是内容裁剪。
 //   整条注册记录（模板+滑窗+MCP 配置等）存成同一个 KV 值，模板按 UTF-8 字节算给到 20MiB，留 ~5MiB 给其余字段与 JSON 转义。
@@ -426,7 +426,7 @@ export function createApp() {
             intensity, proactiveBias, recentMessages, aiSettings, quietHours,
             charUtcOffsetSeconds, proactiveEnabledAt, lastInteractionAt, enabled,
             mode, interval, intervalUnit, probability, timeSpec, mcpContextServers, avatarUrl, notifPrivacy,
-            mcpToolServers, mcpProactiveToolUse, commitments, weatherWatch, sendCap, appSends, randomSlots,
+            mcpToolServers, mcpProactiveToolUse, commitments, weatherWatch, sendCap, appSends, randomSlots, kind,
         } = body || {};
         if (!inboxId || userId == null || charId == null || !promptTemplate || !aiSettings) {
             return c.json({ error: 'inboxId / userId / charId / promptTemplate / aiSettings required' }, 400);
@@ -456,6 +456,8 @@ export function createApp() {
             Array.isArray(recentMessages) ? recentMessages : [], lastInteractionAt || 0);
         await proactive.upsert({
             inboxId, userId: String(userId), charId: String(charId),
+            // 👥 群聊后台主动发言：charId = 群 id，输出是多位成员的 JSON Lines（见 proactive/groupOutput.js）
+            kind: kind === 'group' ? 'group' : 'pair',
             mode: mode === 'interval' ? 'interval' : 'impulse',
             interval: interval ?? 60, intervalUnit: intervalUnit || 'minutes', probability: probability || 'medium',
             promptTemplate, proactiveProfile: proactiveProfile || null, lifeState: lifeState || {},
