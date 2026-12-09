@@ -28,7 +28,7 @@ import { normalizeSendCap, normalizeSendTimes } from './proactive/sendCap.js';
 import { mergeIncomingWindow } from './proactive/windowMerge.js';
 import { normalizeRandomSlots } from './util/randomSlots.js';
 
-const VERSION = '1.4.0';
+const VERSION = '1.4.1';
 // 這版中繼認得的功能模組（App「雲端功能」頁據此提示哪些要更新中繼）
 const MODULES = ['proactive', 'commitments', 'occasions', 'weather', 'moments', 'jobs', 'bridgeSchedule', 'qq', 'notices', 'jobNotify', 'bgGenerate', 'groupProactive'];
 

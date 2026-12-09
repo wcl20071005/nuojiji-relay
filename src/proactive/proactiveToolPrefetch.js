@@ -101,7 +101,7 @@ Output contract:
  * 跑 proactive tool-loop，返回要拼进转录的「素材文本」(无工具被调用 → 空串)。
  * @param {Array} mcpToolServers  手机端注册下发的 action-mode server 规格（含 cachedTools）
  * @param {Array} recentMessages  后端滑窗（决策上下文 + 关键字 gating 用）
- * @param {object} aiSettings     {mainApiUrl,mainApiKey,mainApiModel,apiType,temperature, secondaryApiUrl,secondaryApiKey,secondaryApiModel, mcpUseSecondaryApi}
+ * @param {object} aiSettings     {mainApiUrl,mainApiKey,mainApiModel,apiType,temperature, secondaryApiUrl,secondaryApiKey,secondaryApiModel, mcpUseSecondaryApi, mcpApiUrl,mcpApiKey,mcpApiModel}
  * @param {object} ctx            { userId, characterId, deadline(ms epoch，到点即停) }
  * @returns {Promise<string>}     拼进 transcript 的素材文本（空串=没调工具）
  */
@@ -122,16 +122,22 @@ export async function runProactiveToolLoop(mcpToolServers, recentMessages, aiSet
     if (mcpTools.length === 0) return '';
     const serversById = new Map(activeServers.map(s => [s.id, s]));
 
-    // 副 API 优先（省主 model token）；与手机端 resolveApiForPrefetch 同语义
-    const useSec = aiSettings?.mcpUseSecondaryApi && aiSettings?.secondaryApiUrl && aiSettings?.secondaryApiKey;
-    const apiUrl = useSec ? aiSettings.secondaryApiUrl : aiSettings?.mainApiUrl;
-    const apiKey = useSec ? aiSettings.secondaryApiKey : aiSettings?.mainApiKey;
-    const model = useSec ? (aiSettings.secondaryApiModel || aiSettings?.mainApiModel) : aiSettings?.mainApiModel;
+    // 决策用哪个 API（与手机端 resolveApiForPrefetch 同语义）：
+    //   1. MCP 专属 API（手机端启用且填齐才下发 mcpApiUrl/Key）→ 用它（单独挑聪明、爱调工具的模型）
+    //   2. mcpUseSecondaryApi 且副 API 有配 → 副 API（省主 model token）
+    //   3. 否则主 API
+    const useMcp = !!(aiSettings?.mcpApiUrl && aiSettings?.mcpApiKey);
+    const useSec = !useMcp && aiSettings?.mcpUseSecondaryApi && aiSettings?.secondaryApiUrl && aiSettings?.secondaryApiKey;
+    const apiUrl = useMcp ? aiSettings.mcpApiUrl : useSec ? aiSettings.secondaryApiUrl : aiSettings?.mainApiUrl;
+    const apiKey = useMcp ? aiSettings.mcpApiKey : useSec ? aiSettings.secondaryApiKey : aiSettings?.mainApiKey;
+    const model = useMcp ? (aiSettings.mcpApiModel || aiSettings?.mainApiModel)
+        : useSec ? (aiSettings.secondaryApiModel || aiSettings?.mainApiModel) : aiSettings?.mainApiModel;
     if (!apiUrl || !apiKey) return '';
     assertSafeApiUrl(apiUrl);
     const chatUrl = buildChatEndpoint(apiUrl);
     const isAnthropic = isAnthropicOfficialUrl(apiUrl);
-    const temperature = typeof aiSettings?.temperature === 'number' ? aiSettings.temperature : undefined;
+    const temperature = (useMcp && typeof aiSettings?.mcpTemperature === 'number') ? aiSettings.mcpTemperature
+        : typeof aiSettings?.temperature === 'number' ? aiSettings.temperature : undefined;
     const actor = ctx.characterId != null ? { characterId: String(ctx.characterId), userId: ctx.userId != null ? String(ctx.userId) : undefined } : null;
 
     const toolsManifest = mcpTools.map(t => `  - ${t.namespacedName}: ${t.description || '(no description)'}`).join('\n');
