@@ -11,7 +11,7 @@
     "deploy:worker": "wrangler deploy"
   },
   "dependencies": {
-    "hono": "^4.6.0",
+    "hono": "^4.13.26",
     "@hono/node-server": "^1.13.0",
     "node-cron": "^3.0.3"
   },
